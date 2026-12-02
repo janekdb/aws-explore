@@ -217,4 +217,12 @@ aws firehose describe-delivery-stream \
     --query 'DeliveryStreamDescription.{Status:DeliveryStreamStatus,Source:Source.KinesisStreamSourceDescription.KinesisStreamARN}' \
     --output table
 
+log "Stack outputs"
+
+aws cloudformation describe-stacks \
+    "${AWS_FLAGS[@]}" \
+    --stack-name "${STACK}" \
+    --query "Stacks[0].Outputs" \
+    --output table
+
 log "Done."
