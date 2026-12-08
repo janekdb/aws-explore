@@ -13,17 +13,22 @@
 #      S3 -> Table buckets -> Enable integration)
 #
 # What this script does beyond `cloudformation deploy`:
-#   Grants the CFN exec role ALL, with grant option, on every table in the
-#   namespace (TableWildcard), so the AWS::LakeFormation::PrincipalPermissions
-#   resource in firehose.yaml can pass table access on to the Firehose role.
+#   Grants the CFN exec role ALL, with grant option, on the destination
+#   table itself, so the AWS::LakeFormation::PrincipalPermissions resource in
+#   firehose.yaml can pass table access on to the Firehose role.
 #   Granting is an LF permission, not only an IAM one: the exec role also
 #   needs lakeformation:GrantPermissions etc. in its IAM policy
 #   (iam-bootstrap.yaml).
 #
+#   Why the table itself and not a TableWildcard on the namespace: a
+#   wildcard grant lets the exec role make the grant, but CFN then never
+#   sees it (FirehoseTableGrant NotStabilized). See the comment at the
+#   grant below. Each table added later (content-based routing) needs its
+#   own grant here.
+#
 #   Deliberately NOT a data lake admin: admin could grant anything on any
 #   catalog in the account, and would outlive the stacks. This grant is
-#   scoped to one namespace in one table bucket, covers tables added to the
-#   namespace later (content-based routing), and disappears with the table
+#   scoped to one table in one table bucket and disappears with the table
 #   bucket. grant-permissions is idempotent, so it runs on every deploy -
 #   needed because recreating the database stack drops LF grants.
 #
@@ -129,8 +134,9 @@ db_output() {
 ACCOUNT_ID=$(aws sts get-caller-identity "${AWS_FLAGS[@]}" --query Account --output text)
 TABLE_BUCKET=$(db_output TableBucketName)
 NAMESPACE=$(db_output NamespaceName)
+TABLE_NAME=$(db_output TableName)
 
-for V in ACCOUNT_ID TABLE_BUCKET NAMESPACE; do
+for V in ACCOUNT_ID TABLE_BUCKET NAMESPACE TABLE_NAME; do
     if [[ -z "${!V}" || "${!V}" == "None" ]]; then
         die "could not resolve ${V}"
     fi
@@ -139,13 +145,25 @@ done
 CATALOG_ID="${ACCOUNT_ID}:${S3TABLES_CATALOG}/${TABLE_BUCKET}"
 echo "    catalog:   ${CATALOG_ID}"
 echo "    namespace: ${NAMESPACE}"
+echo "    table:     ${TABLE_NAME}"
 
-log "Granting exec role ALL (with grant option) on ${NAMESPACE}.* tables"
+# Grant on the named table, NOT a TableWildcard. After granting the Firehose
+# role, CFN's FirehoseTableGrant polls lakeformation:ListPermissions filtered
+# by resource only (no principal) until the grant appears. For a caller that
+# is not a data lake admin, LF lists grants on a table only if the caller
+# holds grant option on that exact table; grant option inherited from a
+# TableWildcard is enough to make the grant but not to see it there, so the
+# resource never stabilises. Confirmed 2026-12-07 by assuming the exec role:
+# with only the wildcard grant, a resource-only list-permissions (all pages)
+# omitted the new grant; with this table grant, it appeared on page 1.
+
+log "Granting exec role ALL (with grant option) on ${NAMESPACE}.${TABLE_NAME}"
 
 LF_RESOURCE=$(jq -n \
     --arg catalog "${CATALOG_ID}" \
     --arg db "${NAMESPACE}" \
-    '{Table: {CatalogId: $catalog, DatabaseName: $db, TableWildcard: {}}}')
+    --arg table "${TABLE_NAME}" \
+    '{Table: {CatalogId: $catalog, DatabaseName: $db, Name: $table}}')
 
 aws lakeformation grant-permissions \
     "${AWS_FLAGS[@]}" \
@@ -156,14 +174,13 @@ aws lakeformation grant-permissions \
 
 echo "    granted"
 
-# Experiment (2026-10-28): CFN's table grant to the Firehose role failed with
-# "Insufficient Glue permissions to access table readings" although the exec
-# role's IAM allows glue:Get{Catalog,Database,Table} on every level. Hypothesis:
-# in the multi-level S3 Tables catalog the grantor also needs LF DESCRIBE on
-# the parent catalog and database to see the table. With grant option so the
-# template can pass DESCRIBE on to the Firehose role if that turns out necessary.
+# DESCRIBE on the parent catalog and database. NOT what makes FirehoseTableGrant
+# stabilise (that is the table grant above - with only these two plus the
+# wildcard it still failed, 2026-12-02). Kept from the 2026-11-10 green run;
+# whether CFN or the exec role needs them at all is untested - candidates for
+# removal in the minimisation pass.
 
-log "Granting exec role DESCRIBE (with grant option) on catalog and ${NAMESPACE} database"
+log "Granting exec role DESCRIBE (with grant option) on catalog ${CATALOG_ID}"
 
 aws lakeformation grant-permissions \
     "${AWS_FLAGS[@]}" \
@@ -171,6 +188,10 @@ aws lakeformation grant-permissions \
     --resource "$(jq -n --arg id "${CATALOG_ID}" '{Catalog: {Id: $id}}')" \
     --permissions DESCRIBE \
     --permissions-with-grant-option DESCRIBE
+
+echo "    granted"
+
+log "Granting exec role DESCRIBE (with grant option) on ${NAMESPACE} database"
 
 aws lakeformation grant-permissions \
     "${AWS_FLAGS[@]}" \
