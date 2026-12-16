@@ -8,11 +8,12 @@
 # grant from firehose.sh does NOT revoke a grant already made, so check the
 # removed grant is really gone before re-running firehose.sh.
 #
-# Expected after a normal firehose.sh run (each with grant option):
-#   catalog   DESCRIBE
-#   database  DESCRIBE
-#   table     ALL
-# An empty section means no grant on that resource.
+# Expected after a normal firehose.sh run:
+#   catalog   (empty)
+#   database  (empty)
+#   table     ALL, with grant option
+# An empty section means no grant on that resource. Catalog and database
+# DESCRIBE were tested and found unnecessary (2026-12-16).
 #
 # ListPermissions needs a resource whenever a principal is given, hence one
 # call per resource.

@@ -7,7 +7,7 @@
 # including ROLLBACK_COMPLETE after a failed first create.
 #
 # Not touched: the exec role's LF grant (ALL with grant option on the
-# namespace's tables) made by firehose.sh outside CloudFormation. It is
+# destination table) made by firehose.sh outside CloudFormation. It is
 # re-applied on every deploy and disappears with the table bucket.
 #
 # Usage:
