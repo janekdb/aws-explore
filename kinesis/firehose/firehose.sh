@@ -174,11 +174,12 @@ aws lakeformation grant-permissions \
 
 echo "    granted"
 
-# DESCRIBE on the parent catalog and database. NOT what makes FirehoseTableGrant
-# stabilise (that is the table grant above - with only these two plus the
+# DESCRIBE on the parent catalog. NOT what makes FirehoseTableGrant stabilise
+# (that is the table grant above - with catalog and database DESCRIBE plus the
 # wildcard it still failed, 2026-12-02). Kept from the 2026-11-10 green run;
-# whether CFN or the exec role needs them at all is untested - candidates for
-# removal in the minimisation pass.
+# whether CFN or the exec role needs it at all is untested - next candidate for
+# removal in the minimisation pass. The matching database DESCRIBE grant was
+# removed first (2026-12-16).
 
 log "Granting exec role DESCRIBE (with grant option) on catalog ${CATALOG_ID}"
 
@@ -186,18 +187,6 @@ aws lakeformation grant-permissions \
     "${AWS_FLAGS[@]}" \
     --principal DataLakePrincipalIdentifier="${ROLE_ARN}" \
     --resource "$(jq -n --arg id "${CATALOG_ID}" '{Catalog: {Id: $id}}')" \
-    --permissions DESCRIBE \
-    --permissions-with-grant-option DESCRIBE
-
-echo "    granted"
-
-log "Granting exec role DESCRIBE (with grant option) on ${NAMESPACE} database"
-
-aws lakeformation grant-permissions \
-    "${AWS_FLAGS[@]}" \
-    --principal DataLakePrincipalIdentifier="${ROLE_ARN}" \
-    --resource "$(jq -n --arg catalog "${CATALOG_ID}" --arg db "${NAMESPACE}" \
-        '{Database: {CatalogId: $catalog, Name: $db}}')" \
     --permissions DESCRIBE \
     --permissions-with-grant-option DESCRIBE
 
